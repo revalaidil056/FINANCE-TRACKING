@@ -14,6 +14,7 @@ import {
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import {
   createTransaction,
   updateTransaction,
@@ -31,6 +32,7 @@ import {
   INCOME_CATEGORIES,
   EXPENSE_CATEGORIES,
 } from '../../../core/constants/categories';
+import { extractTransactionFromScreenshot } from '../../../utils/receiptParser';
 import CategoryGrid from '../components/CategoryGrid';
 
 export interface AddTransactionScreenProps {
@@ -44,13 +46,21 @@ export interface AddTransactionScreenProps {
   navigation?: any;
 }
 
-const WALLET_OPTIONS: { key: WalletType; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+const WALLET_OPTIONS: {
+  key: WalletType;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
   { key: 'Cash', label: 'Cash', icon: 'cash-outline' },
   { key: 'Bank', label: 'Bank', icon: 'business-outline' },
   { key: 'E-Wallet', label: 'E-Wallet', icon: 'phone-portrait-outline' },
 ];
 
-const TYPE_OPTIONS: { key: TransactionType; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+const TYPE_OPTIONS: {
+  key: TransactionType;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
   { key: 'expense', label: 'Pengeluaran', icon: 'arrow-down-circle-outline' },
   { key: 'income', label: 'Pemasukan', icon: 'arrow-up-circle-outline' },
   { key: 'transfer', label: 'Transfer', icon: 'swap-horizontal-outline' },
@@ -95,11 +105,85 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
   );
   const [note, setNote] = useState(existing?.note || '');
   const [date, setDate] = useState(existing?.date || toDateString(new Date()));
+  const [source, setSource] = useState<string>(existing?.source || 'Manual');
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [scanning, setScanning] = useState(false);
 
   const categories = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+
+  // ── Scan Screenshot Transaksi ──
+  const handleScanScreenshot = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(
+        'Izin Galeri Diperlukan',
+        'Aktifkan izin akses foto agar aplikasi dapat membaca screenshot transaksi.'
+      );
+      return;
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+      base64: true,
+    });
+
+    if (result.canceled || !result.assets?.[0]?.base64) {
+      return;
+    }
+
+    setScanning(true);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    try {
+      const parsed = await extractTransactionFromScreenshot(
+        result.assets[0].base64
+      );
+
+      setType(parsed.type);
+      if (parsed.amount > 0) {
+        setAmount(String(parsed.amount));
+      }
+      setWallet(normalizeWallet(parsed.wallet));
+      setDate(parsed.date);
+      setNote(parsed.note);
+      setSource('Screenshot');
+
+      // Cocokkan kategori otomatis jika ada kata kunci yang sesuai
+      if (parsed.type !== 'transfer' && parsed.categoryHint) {
+        const targetList =
+          parsed.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+        const matchedCat = (targetList as any[]).find((item) => {
+          const name = typeof item === 'string' ? item : item?.name || '';
+          return name.toLowerCase().includes(parsed.categoryHint);
+        });
+        if (matchedCat) {
+          setCategory(
+            typeof matchedCat === 'string' ? matchedCat : matchedCat.name
+          );
+        } else {
+          setCategory('');
+        }
+      } else {
+        setCategory('');
+      }
+
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(
+        'Screenshot Berhasil Dibaca',
+        'Data transaksi sudah diisi otomatis. Silakan periksa kembali sebelum mencatat.'
+      );
+    } catch (err: any) {
+      Alert.alert(
+        'Gagal Membaca Screenshot',
+        err?.message || 'Pastikan gambar bukti transaksi terlihat jelas.'
+      );
+    } finally {
+      setScanning(false);
+    }
+  };
 
   // ── Submit ──
   const handleSubmit = async () => {
@@ -110,7 +194,8 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
     }
 
     const standardWallet = normalizeWallet(wallet);
-    const standardTargetWallet = type === 'transfer' ? normalizeWallet(targetWallet) : undefined;
+    const standardTargetWallet =
+      type === 'transfer' ? normalizeWallet(targetWallet) : undefined;
 
     if (type !== 'transfer' && !category) {
       Alert.alert('Validasi', 'Pilih kategori terlebih dahulu.');
@@ -136,7 +221,7 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
           targetWallet: standardTargetWallet,
           note: note.trim(),
           date,
-          source: existing.source || 'Manual',
+          source: existing.source || source,
         });
       } else {
         const payload: CreateTransactionPayload = {
@@ -147,7 +232,7 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
           targetWallet: standardTargetWallet,
           note: note.trim(),
           date,
-          source: 'Manual',
+          source,
         };
         result = await createTransaction(payload);
       }
@@ -155,7 +240,11 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
       if (result.status === 'success') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-        if (!isEditMode && type === 'income' && category.toLowerCase().includes('gaji')) {
+        if (
+          !isEditMode &&
+          type === 'income' &&
+          category.toLowerCase().includes('gaji')
+        ) {
           Alert.alert(
             'Gaji Baru Tercatat! 🎉',
             'Minta AI buatkan alokasi anggaran & target tabungan 1 tahun?',
@@ -177,7 +266,9 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
         } else {
           Alert.alert(
             'Berhasil',
-            isEditMode ? 'Transaksi berhasil diperbarui.' : 'Transaksi berhasil disimpan.',
+            isEditMode
+              ? 'Transaksi berhasil diperbarui.'
+              : 'Transaksi berhasil disimpan.',
             [{ text: 'OK', onPress: () => navigation?.goBack?.() }]
           );
         }
@@ -208,12 +299,17 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
             try {
               const result = await deleteTransaction(existing.id);
               if (result.status === 'success') {
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                Haptics.notificationAsync(
+                  Haptics.NotificationFeedbackType.Success
+                );
                 Alert.alert('Berhasil', 'Transaksi berhasil dihapus.', [
                   { text: 'OK', onPress: () => navigation?.goBack?.() },
                 ]);
               } else {
-                Alert.alert('Gagal', result.message ?? 'Gagal menghapus transaksi.');
+                Alert.alert(
+                  'Gagal',
+                  result.message ?? 'Gagal menghapus transaksi.'
+                );
               }
             } catch {
               Alert.alert('Error', 'Terjadi kesalahan.');
@@ -245,6 +341,31 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
           </View>
         )}
 
+        {/* ── Input Otomatis dari Screenshot Transaksi ── */}
+        {!isEditMode && (
+          <TouchableOpacity
+            style={[styles.scanBtn, scanning && styles.submitBtnDisabled]}
+            onPress={handleScanScreenshot}
+            disabled={scanning || loading}
+            activeOpacity={0.8}
+          >
+            {scanning ? (
+              <ActivityIndicator color={colors.primary} size="small" />
+            ) : (
+              <Ionicons
+                name="scan-outline"
+                size={18}
+                color={colors.primary}
+              />
+            )}
+            <Text style={styles.scanBtnText}>
+              {scanning
+                ? 'Membaca Screenshot...'
+                : 'Isi Otomatis dari SS Transaksi'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         {/* ── Type Toggle ── */}
         <View style={styles.toggleRow}>
           {TYPE_OPTIONS.map((opt) => {
@@ -270,7 +391,9 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
                   size={16}
                   color={active ? '#FFFFFF' : colors.textMuted}
                 />
-                <Text style={[styles.toggleText, active && styles.toggleTextActive]}>
+                <Text
+                  style={[styles.toggleText, active && styles.toggleTextActive]}
+                >
                   {opt.label}
                 </Text>
               </TouchableOpacity>
@@ -313,7 +436,9 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
                   size={16}
                   color={active ? '#1C1C1C' : colors.textSecondary}
                 />
-                <Text style={[styles.walletText, active && styles.walletTextActive]}>
+                <Text
+                  style={[styles.walletText, active && styles.walletTextActive]}
+                >
                   {w.label}
                 </Text>
               </TouchableOpacity>
@@ -331,7 +456,10 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
                 return (
                   <TouchableOpacity
                     key={w.key}
-                    style={[styles.walletChip, active && styles.walletChipActive]}
+                    style={[
+                      styles.walletChip,
+                      active && styles.walletChipActive,
+                    ]}
                     onPress={() => {
                       Haptics.selectionAsync();
                       setTargetWallet(w.key);
@@ -342,7 +470,12 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
                       size={16}
                       color={active ? '#1C1C1C' : colors.textSecondary}
                     />
-                    <Text style={[styles.walletText, active && styles.walletTextActive]}>
+                    <Text
+                      style={[
+                        styles.walletText,
+                        active && styles.walletTextActive,
+                      ]}
+                    >
                       {w.label}
                     </Text>
                   </TouchableOpacity>
@@ -454,6 +587,25 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   container: { padding: 16, paddingBottom: 40 },
+
+  // Scan Screenshot Button
+  scanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(191, 161, 129, 0.12)',
+    borderWidth: 1,
+    borderColor: colors.primary,
+    borderRadius: 12,
+    paddingVertical: 13,
+    marginBottom: 16,
+  },
+  scanBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.primary,
+  },
 
   // Edit badge
   editBadge: {

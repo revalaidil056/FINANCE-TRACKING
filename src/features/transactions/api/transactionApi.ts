@@ -36,7 +36,10 @@ const safeFetch = async (
       return JSON.parse(text) as ApiResponse;
     } catch {
       console.error('[API] Response bukan JSON:', text.substring(0, 500));
-      return { status: 'error', message: 'Server mengembalikan respons tidak valid.' };
+      return {
+        status: 'error',
+        message: 'Server mengembalikan respons tidak valid.',
+      };
     }
   } catch (error) {
     const message =
@@ -76,11 +79,13 @@ export const fetchTransactions = async (): Promise<Transaction[]> => {
 
     if (result.status === 'success' && Array.isArray(result.data)) {
       const transactions: Transaction[] = result.data.map((item: any) => {
-        // Baca field wallet & targetWallet secara fleksibel (case-insensitive keys)
         const rawWallet = item.wallet ?? item.Wallet ?? item.WALLET;
-        const rawTargetWallet = item.targetWallet ?? item.TargetWallet ?? item.target_wallet;
+        const rawTargetWallet =
+          item.targetWallet ?? item.TargetWallet ?? item.target_wallet;
 
-        const cleanType = String(item.type ?? item.Type ?? 'expense').toLowerCase();
+        const cleanType = String(
+          item.type ?? item.Type ?? 'expense'
+        ).toLowerCase();
         const validType = (['income', 'expense', 'transfer'].includes(cleanType)
           ? cleanType
           : 'expense') as Transaction['type'];
@@ -91,7 +96,9 @@ export const fetchTransactions = async (): Promise<Transaction[]> => {
           type: validType,
           category: String(item.category ?? item.Category ?? ''),
           wallet: normalizeWallet(rawWallet),
-          targetWallet: rawTargetWallet ? normalizeWallet(rawTargetWallet) : undefined,
+          targetWallet: rawTargetWallet
+            ? normalizeWallet(rawTargetWallet)
+            : undefined,
           amount: Number(item.amount ?? item.Amount ?? 0),
           note: String(item.note ?? item.Note ?? ''),
           source: String(item.source ?? item.Source ?? 'Manual'),
@@ -124,7 +131,9 @@ export const createTransaction = async (
   payload: CreateTransactionPayload
 ): Promise<ApiResponse> => {
   const normalizedWallet = normalizeWallet(payload.wallet);
-  const normalizedTargetWallet = payload.targetWallet ? normalizeWallet(payload.targetWallet) : undefined;
+  const normalizedTargetWallet = payload.targetWallet
+    ? normalizeWallet(payload.targetWallet)
+    : undefined;
 
   const result = await safeFetch(GAS_WEB_APP_URL, {
     method: 'POST',
@@ -158,7 +167,9 @@ export const updateTransaction = async (
   transaction: Transaction
 ): Promise<ApiResponse> => {
   const normalizedWallet = normalizeWallet(transaction.wallet);
-  const normalizedTargetWallet = transaction.targetWallet ? normalizeWallet(transaction.targetWallet) : undefined;
+  const normalizedTargetWallet = transaction.targetWallet
+    ? normalizeWallet(transaction.targetWallet)
+    : undefined;
 
   const result = await safeFetch(GAS_WEB_APP_URL, {
     method: 'POST',
@@ -195,74 +206,4 @@ export const deleteTransaction = async (id: string): Promise<ApiResponse> => {
   }
 
   return result;
-};
-
-// ──────────────────────────────────────────
-// SYNC TRANSACTIONS FROM EMAIL (GMAIL)
-// ──────────────────────────────────────────
-
-export interface SyncEmailResult {
-  status: 'success' | 'error';
-  importedCount: number;
-  message?: string;
-  items?: any[];
-}
-
-/**
- * Memicu Google Apps Script untuk memeriksa email transaksi Gmail terbaru,
- * mengekstraknya menggunakan AI/Regex, dan menyimpan ke spreadsheet.
- */
-export const syncTransactionsFromEmail = async (): Promise<SyncEmailResult> => {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), API_TIMEOUT + 15_000);
-
-  try {
-    const response = await fetch(GAS_WEB_APP_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ action: 'sync_emails' }),
-      signal: controller.signal,
-      redirect: 'follow',
-    });
-
-    const text = await response.text();
-    let result: any;
-
-    try {
-      result = JSON.parse(text);
-    } catch {
-      return {
-        status: 'error',
-        importedCount: 0,
-        message: 'Respons server tidak valid.',
-      };
-    }
-
-    if (result.status === 'success') {
-      // Refresh cache transaksi setelah sinkronisasi
-      await fetchTransactions();
-      return {
-        status: 'success',
-        importedCount: Number(result.importedCount) || 0,
-        items: result.items || [],
-        message: result.message,
-      };
-    }
-
-    return {
-      status: 'error',
-      importedCount: 0,
-      message: result.message || 'Gagal sinkronisasi email.',
-    };
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Terjadi kesalahan jaringan saat sync email.';
-    return {
-      status: 'error',
-      importedCount: 0,
-      message,
-    };
-  } finally {
-    clearTimeout(timeoutId);
-  }
 };

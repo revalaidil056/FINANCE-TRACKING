@@ -1,25 +1,60 @@
-export type TransactionType = 'income' | 'expense' | 'transfer';
-export type WalletType = 'Cash' | 'Bank' | 'E-Wallet';
+export type ParsedTxType = 'expense' | 'income' | 'transfer';
+export type ParsedWalletType = 'Cash' | 'Bank' | 'E-Wallet';
 
 export interface ParsedScreenshotTransaction {
-  type: TransactionType;
+  type: ParsedTxType;
   amount: number;
-  category: string;
-  wallet: WalletType;
-  date: string; // Format YYYY-MM-DD
+  categoryHint: string;
+  wallet: ParsedWalletType;
+  date: string; // YYYY-MM-DD
   note: string;
 }
 
-export function parseTransactionFromScreenshot(
+/**
+ * Mengekstrak teks dari gambar base64 lalu memetakannya ke format transaksi.
+ */
+export async function extractTransactionFromScreenshot(
+  base64Image: string
+): Promise<ParsedScreenshotTransaction> {
+  const apiKey = process.env.EXPO_PUBLIC_OCR_API_KEY || 'helloworld';
+
+  const formData = new FormData();
+  formData.append('base64Image', `data:image/jpeg;base64,${base64Image}`);
+  formData.append('language', 'eng');
+  formData.append('isOverlayRequired', 'false');
+  formData.append('OCREngine', '2');
+
+  const response = await fetch('https://api.ocr.space/parse/image', {
+    method: 'POST',
+    headers: {
+      apikey: apiKey,
+    },
+    body: formData,
+  });
+
+  const json = await response.json();
+  const rawText: string = json?.ParsedResults?.[0]?.ParsedText || '';
+
+  if (!rawText.trim()) {
+    throw new Error('Teks tidak terbaca pada gambar screenshot.');
+  }
+
+  return parseTransactionFromText(rawText);
+}
+
+/**
+ * Memecah teks mentah hasil OCR menjadi nominal, tipe, dompet, kategori, dan catatan.
+ */
+export function parseTransactionFromText(
   rawText: string
 ): ParsedScreenshotTransaction {
   const lines = rawText
-    .split('\n')
+    .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
   const lower = rawText.toLowerCase();
 
-  // 1. Ekstrak Nominal (Rp 50.000, Rp50.000,00, IDR 50,000)
+  // 1. Deteksi Nominal (Rp 50.000, Rp50.000,00, IDR 50,000)
   const amountRegex = /(?:rp\.?|idr)\s*([0-9.,]+)/i;
   let amount = 0;
 
@@ -27,7 +62,7 @@ export function parseTransactionFromScreenshot(
     const match = line.match(amountRegex);
     if (match && match[1]) {
       const cleaned = match[1]
-        .replace(/[.,]\d{2}$/, '') // hapus sen di akhir (,00 / .00)
+        .replace(/[.,]\d{2}$/, '') // hapus angka sen (,00 / .00)
         .replace(/[^0-9]/g, ''); // hapus pemisah ribuan
       const parsed = parseInt(cleaned, 10);
       if (!isNaN(parsed) && parsed > 0) {
@@ -37,8 +72,8 @@ export function parseTransactionFromScreenshot(
     }
   }
 
-  // 2. Deteksi Tipe Transaksi ('income' | 'expense' | 'transfer')
-  let type: TransactionType = 'expense';
+  // 2. Deteksi Tipe Transaksi
+  let type: ParsedTxType = 'expense';
   if (
     lower.includes('uang masuk') ||
     lower.includes('transfer masuk') ||
@@ -55,8 +90,8 @@ export function parseTransactionFromScreenshot(
     type = 'transfer';
   }
 
-  // 3. Deteksi Dompet ('Bank' | 'E-Wallet' | 'Cash')
-  let wallet: WalletType = 'Bank';
+  // 3. Deteksi Sumber Dompet ('Cash' | 'Bank' | 'E-Wallet')
+  let wallet: ParsedWalletType = 'Bank';
   if (
     lower.includes('gopay') ||
     lower.includes('ovo') ||
@@ -79,20 +114,11 @@ export function parseTransactionFromScreenshot(
     wallet = 'Bank';
   }
 
-  // 4. Deteksi Kategori Otomatis
-  let category =
-    type === 'income'
-      ? 'Lainnya'
-      : type === 'transfer'
-        ? 'Transfer Saldo'
-        : 'Lainnya';
-
-  if (type === 'transfer') {
-    if (lower.includes('top up') || lower.includes('topup')) {
-      category = 'Top Up E-Wallet';
-    } else if (lower.includes('tarik tunai')) {
-      category = 'Tarik Tunai';
-    }
+  // 4. Deteksi Kata Kunci Kategori
+  let categoryHint = '';
+  if (type === 'income') {
+    if (lower.includes('gaji') || lower.includes('payroll')) categoryHint = 'gaji';
+    else if (lower.includes('bonus') || lower.includes('hadiah')) categoryHint = 'hadiah';
   } else if (type === 'expense') {
     if (
       lower.includes('gofood') ||
@@ -103,7 +129,7 @@ export function parseTransactionFromScreenshot(
       lower.includes('cafe') ||
       lower.includes('makan')
     ) {
-      category = 'Makanan';
+      categoryHint = 'makan';
     } else if (
       lower.includes('goride') ||
       lower.includes('gocar') ||
@@ -113,7 +139,7 @@ export function parseTransactionFromScreenshot(
       lower.includes('spbu') ||
       lower.includes('parkir')
     ) {
-      category = 'Transportasi';
+      categoryHint = 'transport';
     } else if (
       lower.includes('tokopedia') ||
       lower.includes('shopee') ||
@@ -121,7 +147,7 @@ export function parseTransactionFromScreenshot(
       lower.includes('indomaret') ||
       lower.includes('alfamart')
     ) {
-      category = 'Belanja';
+      categoryHint = 'belanja';
     } else if (
       lower.includes('pln') ||
       lower.includes('listrik') ||
@@ -131,11 +157,11 @@ export function parseTransactionFromScreenshot(
       lower.includes('pdam') ||
       lower.includes('bpjs')
     ) {
-      category = 'Tagihan';
+      categoryHint = 'tagihan';
     }
   }
 
-  // 5. Ambil Nama Merchant / Keterangan Transaksi
+  // 5. Ambil Keterangan / Nama Merchant
   const noteLine =
     lines.find(
       (line) =>
@@ -144,14 +170,19 @@ export function parseTransactionFromScreenshot(
         !/^(transaksi berhasil|pembayaran berhasil|berhasil|sukses|rincian|total|nominal|status|selesai)/i.test(
           line
         )
-    ) || 'Input dari Screenshot Transaksi';
+    ) || 'Scan Screenshot Transaksi';
+
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
 
   return {
     type,
     amount,
-    category,
+    categoryHint,
     wallet,
-    date: new Date().toISOString().split('T')[0],
-    note: noteLine.slice(0, 80),
+    date: `${y}-${m}-${d}`,
+    note: noteLine.slice(0, 100),
   };
 }
