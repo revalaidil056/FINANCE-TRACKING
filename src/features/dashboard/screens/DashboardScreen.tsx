@@ -6,20 +6,15 @@ import {
   ScrollView,
   RefreshControl,
   TouchableOpacity,
-  Alert,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 
 import { colors } from '../../../core/theme/colors';
 import { formatRupiah, formatDateShort } from '../../../core/utils/formatters';
 import { computeWalletBalances, loadBudget } from '../../../core/utils/storage';
-import {
-  fetchTransactions,
-  syncTransactionsFromEmail,
-} from '../../transactions/api/transactionApi';
+import { fetchTransactions } from '../../transactions/api/transactionApi';
 import { getCategoryConfig } from '../../../core/constants/categories';
 import type { Transaction, WalletBalance } from '../../transactions/types';
 import type { RootStackParamList } from '../../../navigation/AppNavigator';
@@ -51,18 +46,38 @@ const SkeletonBlock: React.FC<{
 const SkeletonDashboard: React.FC = () => (
   <View style={styles.container}>
     <ScrollView contentContainerStyle={styles.content}>
-      <SkeletonBlock width="100%" height={180} style={{ borderRadius: 20, marginBottom: 16 }} />
+      <SkeletonBlock
+        width="100%"
+        height={180}
+        style={{ borderRadius: 20, marginBottom: 16 }}
+      />
       <View style={{ flexDirection: 'row', gap: 12, marginBottom: 14 }}>
         <SkeletonBlock width="48%" height={70} style={{ borderRadius: 14 }} />
         <SkeletonBlock width="48%" height={70} style={{ borderRadius: 14 }} />
       </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-around', marginBottom: 20 }}>
+      <View
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-around',
+          marginBottom: 20,
+        }}
+      >
         {[1, 2, 3, 4, 5].map((i) => (
-          <SkeletonBlock key={i} width={44} height={44} style={{ borderRadius: 22 }} />
+          <SkeletonBlock
+            key={i}
+            width={44}
+            height={44}
+            style={{ borderRadius: 22 }}
+          />
         ))}
       </View>
       {[1, 2, 3].map((i) => (
-        <SkeletonBlock key={i} width="100%" height={64} style={{ borderRadius: 12, marginBottom: 10 }} />
+        <SkeletonBlock
+          key={i}
+          width="100%"
+          height={64}
+          style={{ borderRadius: 12, marginBottom: 10 }}
+        />
       ))}
     </ScrollView>
   </View>
@@ -74,7 +89,6 @@ const DashboardScreen: React.FC = () => {
   const [monthlyBudget, setMonthlyBudget] = useState<number>(0);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [syncingEmail, setSyncingEmail] = useState(false);
 
   const fetchData = useCallback(async () => {
     try {
@@ -107,41 +121,6 @@ const DashboardScreen: React.FC = () => {
     setRefreshing(true);
     await fetchData();
     setRefreshing(false);
-  };
-
-  // ── Sync Email Handler ──
-  const handleSyncEmail = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setSyncingEmail(true);
-
-    try {
-      const res = await syncTransactionsFromEmail();
-      await fetchData();
-
-      if (res.status === 'success') {
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        if (res.importedCount > 0) {
-          Alert.alert(
-            'Sync Email Berhasil 📬',
-            `${res.importedCount} transaksi baru dari email berhasil ditarik dan dicatat.`
-          );
-        } else {
-          Alert.alert(
-            'Sync Email Selesai 📬',
-            'Tidak ada transaksi baru dari email notifikasi yang belum dicatat.'
-          );
-        }
-      } else {
-        Alert.alert(
-          'Info Sinkronisasi',
-          res.message || 'Belum ada email notifikasi transaksi baru.'
-        );
-      }
-    } catch {
-      Alert.alert('Error', 'Terjadi kesalahan saat memeriksa email notifikasi.');
-    } finally {
-      setSyncingEmail(false);
-    }
   };
 
   // ── Computed values ──
@@ -210,18 +189,28 @@ const DashboardScreen: React.FC = () => {
           monthlyIncome={monthlyIncome}
           monthlyExpense={monthlyExpense}
           monthlyBudget={monthlyBudget}
-          syncingEmail={syncingEmail}
           onPressIncome={() =>
-            navigation.navigate('AddTransaction', { mode: 'add', defaultType: 'income' } as any)
+            navigation.navigate('AddTransaction', {
+              mode: 'add',
+              defaultType: 'income',
+            } as any)
           }
           onPressExpense={() =>
-            navigation.navigate('AddTransaction', { mode: 'add', defaultType: 'expense' } as any)
+            navigation.navigate('AddTransaction', {
+              mode: 'add',
+              defaultType: 'expense',
+            } as any)
           }
           onPressTransfer={() =>
-            navigation.navigate('AddTransaction', { mode: 'add', defaultType: 'transfer' } as any)
+            navigation.navigate('AddTransaction', {
+              mode: 'add',
+              defaultType: 'transfer',
+            } as any)
           }
           onPressAiPlanner={() => navigation.navigate('AiPlanner')}
-          onPressSyncEmail={handleSyncEmail}
+          onPressScanScreenshot={() =>
+            navigation.navigate('AddTransaction', { mode: 'add' } as any)
+          }
         />
 
         {/* ── Recent Transactions Section ── */}
@@ -250,10 +239,14 @@ const DashboardScreen: React.FC = () => {
           </View>
         ) : (
           recentTransactions.map((tx) => {
-            const catConfig = getCategoryConfig(tx.category, tx.type === 'transfer' ? undefined : tx.type);
+            const catConfig = getCategoryConfig(
+              tx.category,
+              tx.type === 'transfer' ? undefined : tx.type
+            );
             const isIncome = tx.type === 'income';
             const isTransfer = tx.type === 'transfer';
-            const isEmail = Boolean(tx.source && tx.source.startsWith('Email'));
+            const isScreenshot =
+              tx.source?.toLowerCase() === 'screenshot';
             const amountColor = isIncome
               ? colors.income
               : isTransfer
@@ -273,8 +266,17 @@ const DashboardScreen: React.FC = () => {
                   })
                 }
               >
-                <View style={[styles.txIcon, { backgroundColor: catConfig.badgeBg }]}>
-                  <Ionicons name={catConfig.icon} size={18} color={catConfig.color} />
+                <View
+                  style={[
+                    styles.txIcon,
+                    { backgroundColor: catConfig.badgeBg },
+                  ]}
+                >
+                  <Ionicons
+                    name={catConfig.icon}
+                    size={18}
+                    color={catConfig.color}
+                  />
                 </View>
 
                 <View style={styles.txInfo}>
@@ -284,29 +286,38 @@ const DashboardScreen: React.FC = () => {
 
                   <Text style={styles.txMeta} numberOfLines={1}>
                     {tx.wallet}
-                    {isTransfer && tx.targetWallet ? ` → ${tx.targetWallet}` : ''}
+                    {isTransfer && tx.targetWallet
+                      ? ` → ${tx.targetWallet}`
+                      : ''}
                     {tx.note ? ` · ${tx.note}` : ''}
                     {' · '}
                     {formatDateShort(tx.date)}
                   </Text>
 
                   {/* Badge Sumber di bawah catatan */}
-                  {isEmail ? (
-                    <View style={styles.emailPill}>
-                      <Ionicons name="mail-outline" size={10} color="#BFA181" />
-                      <Text style={styles.emailPillText} numberOfLines={1}>
-                        {tx.source}
+                  {isScreenshot ? (
+                    <View style={styles.sourcePill}>
+                      <Ionicons
+                        name="scan-outline"
+                        size={10}
+                        color="#BFA181"
+                      />
+                      <Text style={styles.sourcePillText} numberOfLines={1}>
+                        Screenshot
                       </Text>
                     </View>
                   ) : (
                     <View style={styles.manualPill}>
-                      <Text style={styles.manualPillText}>Manual</Text>
+                      <Text style={styles.manualPillText}>
+                        {tx.source || 'Manual'}
+                      </Text>
                     </View>
                   )}
                 </View>
 
                 <Text style={[styles.txAmount, { color: amountColor }]}>
-                  {prefix}{formatRupiah(tx.amount)}
+                  {prefix}
+                  {formatRupiah(tx.amount)}
                 </Text>
               </TouchableOpacity>
             );
@@ -367,7 +378,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.text,
   },
-  emailPill: {
+  sourcePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -380,7 +391,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     marginTop: 2,
   },
-  emailPillText: {
+  sourcePillText: {
     fontSize: 9,
     fontWeight: '700',
     color: '#BFA181',

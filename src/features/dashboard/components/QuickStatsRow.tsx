@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../../../core/theme/colors';
 import { formatCompact } from '../../../core/utils/formatters';
@@ -8,24 +8,22 @@ interface QuickStatsRowProps {
   monthlyIncome: number;
   monthlyExpense: number;
   monthlyBudget: number;
-  syncingEmail?: boolean;
   onPressIncome?: () => void;
   onPressExpense?: () => void;
   onPressTransfer?: () => void;
   onPressAiPlanner?: () => void;
-  onPressSyncEmail?: () => void;
+  onPressScanScreenshot?: () => void;
 }
 
 const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
   monthlyIncome,
   monthlyExpense,
   monthlyBudget,
-  syncingEmail = false,
   onPressIncome,
   onPressExpense,
   onPressTransfer,
   onPressAiPlanner,
-  onPressSyncEmail,
+  onPressScanScreenshot,
 }) => {
   const budgetUsed = monthlyBudget > 0 ? monthlyExpense / monthlyBudget : 0;
   const budgetPercent = Math.min(budgetUsed * 100, 100);
@@ -38,10 +36,14 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
 
   return (
     <View>
-      {/* ── Income / Expense Stats ── */}
       <View style={styles.statsRow}>
         <View style={styles.statCard}>
-          <View style={[styles.statIconCircle, { backgroundColor: 'rgba(46, 204, 113, 0.12)' }]}>
+          <View
+            style={[
+              styles.statIconCircle,
+              { backgroundColor: 'rgba(46, 204, 113, 0.12)' },
+            ]}
+          >
             <Ionicons name="arrow-up-circle" size={20} color={colors.income} />
           </View>
           <View>
@@ -53,8 +55,17 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
         </View>
 
         <View style={styles.statCard}>
-          <View style={[styles.statIconCircle, { backgroundColor: 'rgba(231, 76, 60, 0.12)' }]}>
-            <Ionicons name="arrow-down-circle" size={20} color={colors.expense} />
+          <View
+            style={[
+              styles.statIconCircle,
+              { backgroundColor: 'rgba(231, 76, 60, 0.12)' },
+            ]}
+          >
+            <Ionicons
+              name="arrow-down-circle"
+              size={20}
+              color={colors.expense}
+            />
           </View>
           <View>
             <Text style={styles.statLabel}>Pengeluaran</Text>
@@ -65,7 +76,6 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
         </View>
       </View>
 
-      {/* ── Budget Progress ── */}
       {monthlyBudget > 0 && (
         <View style={styles.budgetCard}>
           <View style={styles.budgetHeader}>
@@ -88,31 +98,54 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
         </View>
       )}
 
-      {/* ── Quick Action Buttons (5 actions) ── */}
       <View style={styles.actionsRow}>
         <TouchableOpacity style={styles.actionBtn} onPress={onPressIncome}>
-          <View style={[styles.actionCircle, { backgroundColor: 'rgba(46, 204, 113, 0.15)' }]}>
+          <View
+            style={[
+              styles.actionCircle,
+              { backgroundColor: 'rgba(46, 204, 113, 0.15)' },
+            ]}
+          >
             <Ionicons name="add" size={18} color={colors.income} />
           </View>
           <Text style={styles.actionLabel}>Masuk</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionBtn} onPress={onPressExpense}>
-          <View style={[styles.actionCircle, { backgroundColor: 'rgba(231, 76, 60, 0.15)' }]}>
+          <View
+            style={[
+              styles.actionCircle,
+              { backgroundColor: 'rgba(231, 76, 60, 0.15)' },
+            ]}
+          >
             <Ionicons name="remove" size={18} color={colors.expense} />
           </View>
           <Text style={styles.actionLabel}>Keluar</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionBtn} onPress={onPressTransfer}>
-          <View style={[styles.actionCircle, { backgroundColor: 'rgba(52, 152, 219, 0.15)' }]}>
-            <Ionicons name="swap-horizontal" size={18} color={colors.info} />
+          <View
+            style={[
+              styles.actionCircle,
+              { backgroundColor: 'rgba(52, 152, 219, 0.15)' },
+            ]}
+          >
+            <Ionicons
+              name="swap-horizontal"
+              size={18}
+              color={colors.info}
+            />
           </View>
           <Text style={styles.actionLabel}>Transfer</Text>
         </TouchableOpacity>
 
         <TouchableOpacity style={styles.actionBtn} onPress={onPressAiPlanner}>
-          <View style={[styles.actionCircle, { backgroundColor: 'rgba(191, 161, 129, 0.15)' }]}>
+          <View
+            style={[
+              styles.actionCircle,
+              { backgroundColor: 'rgba(191, 161, 129, 0.15)' },
+            ]}
+          >
             <Ionicons name="sparkles" size={18} color={colors.primary} />
           </View>
           <Text style={styles.actionLabel}>AI Plan</Text>
@@ -120,23 +153,27 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
 
         <TouchableOpacity
           style={styles.actionBtn}
-          onPress={onPressSyncEmail}
-          disabled={syncingEmail}
+          onPress={onPressScanScreenshot}
         >
           <View
             style={[
               styles.actionCircle,
-              { backgroundColor: 'rgba(191, 161, 129, 0.18)', borderWidth: 1, borderColor: colors.primary },
+              {
+                backgroundColor: 'rgba(191, 161, 129, 0.18)',
+                borderWidth: 1,
+                borderColor: colors.primary,
+              },
             ]}
           >
-            {syncingEmail ? (
-              <ActivityIndicator size="small" color={colors.primary} />
-            ) : (
-              <Ionicons name="mail-outline" size={18} color={colors.primary} />
-            )}
+            <Ionicons name="scan-outline" size={18} color={colors.primary} />
           </View>
-          <Text style={[styles.actionLabel, { color: colors.primary, fontWeight: '700' }]}>
-            {syncingEmail ? 'Sync...' : 'Sync Email'}
+          <Text
+            style={[
+              styles.actionLabel,
+              { color: colors.primary, fontWeight: '700' },
+            ]}
+          >
+            Scan SS
           </Text>
         </TouchableOpacity>
       </View>
@@ -145,7 +182,6 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
 };
 
 const styles = StyleSheet.create({
-  // Stats Row
   statsRow: {
     flexDirection: 'row',
     gap: 12,
@@ -180,8 +216,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
-
-  // Budget Progress
   budgetCard: {
     backgroundColor: colors.surface,
     borderRadius: 14,
@@ -222,8 +256,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
     fontVariant: ['tabular-nums'],
   },
-
-  // Quick Actions
   actionsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
