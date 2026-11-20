@@ -17,24 +17,34 @@ import { colors } from '../../../core/theme/colors';
 import { formatRupiah, formatCompact } from '../../../core/utils/formatters';
 import { fetchTransactions } from '../../transactions/api/transactionApi';
 import { getCategoryConfig } from '../../../core/constants/categories';
-import type { Transaction } from '../../transactions/types';
+import { normalizeWallet } from '../../../core/utils/storage';
+import {
+  calculateAnalyticsSummary,
+  filterActiveTransactionsByPeriod,
+  type PeriodKey,
+} from '../utils/analyticsSummary';
+import { AnalysisSummaryCard } from '../components/AnalysisSummaryCard';
+import type { Transaction, WalletType } from '../../transactions/types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-const MONTH_NAMES = [
-  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+interface PeriodFilterOption {
+  key: PeriodKey;
+  label: string;
+}
+
+const PERIOD_OPTIONS: PeriodFilterOption[] = [
+  { key: 'week', label: 'Minggu Ini' },
+  { key: 'month', label: 'Bulan Ini' },
+  { key: 'quarter', label: '3 Bulan' },
+  { key: 'all', label: 'Semua' },
 ];
 
 const AnalyticsScreen: React.FC = () => {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-
-  // Period Selector (Default bulan & tahun saat ini)
-  const now = new Date();
-  const [selectedYear, setSelectedYear] = useState<number>(now.getFullYear());
-  const [selectedMonth, setSelectedMonth] = useState<number>(now.getMonth()); // 0-based
+  const [selectedPeriod, setSelectedPeriod] = useState<PeriodKey>('month');
 
   const loadData = useCallback(async () => {
     try {
@@ -64,67 +74,45 @@ const AnalyticsScreen: React.FC = () => {
     setRefreshing(false);
   };
 
-  // Navigasi bulan sebelumnya & berikutnya
-  const handlePrevMonth = () => {
+  const handleSelectPeriod = (key: PeriodKey) => {
     Haptics.selectionAsync();
-    if (selectedMonth === 0) {
-      setSelectedMonth(11);
-      setSelectedYear((y) => y - 1);
-    } else {
-      setSelectedMonth((m) => m - 1);
-    }
+    setSelectedPeriod(key);
   };
 
-  const handleNextMonth = () => {
-    Haptics.selectionAsync();
-    if (selectedMonth === 11) {
-      setSelectedMonth(0);
-      setSelectedYear((y) => y + 1);
-    } else {
-      setSelectedMonth((m) => m + 1);
-    }
-  };
+  // ── 1. Kalkulasi Ringkasan Analisis Eksekutif ──
+  const summary = useMemo(() => {
+    return calculateAnalyticsSummary(transactions, selectedPeriod);
+  }, [transactions, selectedPeriod]);
 
-  // Filter transaksi periode terpilih
-  const currentPeriodPrefix = useMemo(() => {
-    const mStr = String(selectedMonth + 1).padStart(2, '0');
-    return `${selectedYear}-${mStr}`;
-  }, [selectedYear, selectedMonth]);
+  // ── 2. Filter Transaksi Aktif untuk Grafik & Breakdown ──
+  const { filtered: filteredTransactions } = useMemo(() => {
+    return filterActiveTransactionsByPeriod(transactions, selectedPeriod);
+  }, [transactions, selectedPeriod]);
 
-  const periodTransactions = useMemo(() => {
-    return transactions.filter((t) => t.date.startsWith(currentPeriodPrefix));
-  }, [transactions, currentPeriodPrefix]);
-
-  const periodIncome = useMemo(() => {
-    return periodTransactions
-      .filter((t) => t.type === 'income')
-      .reduce((s, t) => s + t.amount, 0);
-  }, [periodTransactions]);
-
-  const periodExpense = useMemo(() => {
-    return periodTransactions
-      .filter((t) => t.type === 'expense')
-      .reduce((s, t) => s + t.amount, 0);
-  }, [periodTransactions]);
-
-  // Donut Chart: Pengeluaran per Kategori
-  const { donutData, categoryBreakdown, topCategory } = useMemo(() => {
-    const expenseTxs = periodTransactions.filter((t) => t.type === 'expense');
-    const catMap: Record<string, number> = {};
+  // ── 3. Breakdown Kategori & Donut Chart ──
+  const { categoryBreakdown, donutData } = useMemo(() => {
+    const expenseTxs = filteredTransactions.filter((t) => t.type === 'expense');
+    const catMap: Record<string, { total: number; count: number }> = {};
 
     expenseTxs.forEach((t) => {
-      catMap[t.category] = (catMap[t.category] || 0) + t.amount;
+      const cat = t.category || 'Lain-lain';
+      if (!catMap[cat]) catMap[cat] = { total: 0, count: 0 };
+      catMap[cat].total += Number(t.amount || 0);
+      catMap[cat].count += 1;
     });
 
-    const total = Object.values(catMap).reduce((s, v) => s + v, 0);
-    const entries = Object.entries(catMap).sort((a, b) => b[1] - a[1]);
+    const total = Object.values(catMap).reduce((s, v) => s + v.total, 0);
+    const entries = Object.entries(catMap).sort(
+      (a, b) => b[1].total - a[1].total
+    );
 
-    const breakdown = entries.map(([cat, amt]) => {
+    const breakdown = entries.map(([cat, item]) => {
       const conf = getCategoryConfig(cat, 'expense');
-      const pct = total > 0 ? (amt / total) * 100 : 0;
+      const pct = total > 0 ? (item.total / total) * 100 : 0;
       return {
         category: cat,
-        amount: amt,
+        amount: item.total,
+        count: item.count,
         percentage: pct,
         color: conf.color,
         icon: conf.icon,
@@ -138,56 +126,124 @@ const AnalyticsScreen: React.FC = () => {
     }));
 
     return {
-      donutData: dData.length > 0 ? dData : [{ value: 1, color: colors.border }],
       categoryBreakdown: breakdown,
-      topCategory: breakdown[0] || null,
+      donutData:
+        dData.length > 0 ? dData : [{ value: 1, color: colors.border }],
     };
-  }, [periodTransactions]);
+  }, [filteredTransactions]);
 
-  // Bar Chart Arus Kas 6 Bulan Terakhir
+  // ── 4. Distribusi Arus Kas Per Dompet ──
+  const walletDistribution = useMemo(() => {
+    const res: Record<
+      WalletType,
+      { income: number; expense: number; net: number }
+    > = {
+      Cash: { income: 0, expense: 0, net: 0 },
+      Bank: { income: 0, expense: 0, net: 0 },
+      'E-Wallet': { income: 0, expense: 0, net: 0 },
+    };
+
+    filteredTransactions.forEach((t) => {
+      const w = normalizeWallet(t.wallet);
+      const amt = Number(t.amount || 0);
+
+      if (t.type === 'income') {
+        res[w].income += amt;
+        res[w].net += amt;
+      } else if (t.type === 'expense') {
+        res[w].expense += amt;
+        res[w].net -= amt;
+      } else if (t.type === 'transfer') {
+        res[w].expense += amt;
+        res[w].net -= amt;
+        if (t.targetWallet) {
+          const tw = normalizeWallet(t.targetWallet);
+          res[tw].income += amt;
+          res[tw].net += amt;
+        }
+      }
+    });
+
+    return res;
+  }, [filteredTransactions]);
+
+  // ── 5. Grafik Batang Tren Pemasukan vs Pengeluaran ──
   const cashflowBarData = useMemo(() => {
     const result = [];
-    const targetDate = new Date(selectedYear, selectedMonth, 1);
+    const now = new Date();
 
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(targetDate.getFullYear(), targetDate.getMonth() - i, 1);
-      const prefix = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const mLabel = MONTH_NAMES[d.getMonth()].substring(0, 3);
+    if (selectedPeriod === 'week') {
+      // 7 Hari terakhir
+      const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+        const dStr = d.toISOString().slice(0, 10);
+        const label = dayNames[d.getDay()];
 
-      const mIncome = transactions
-        .filter((t) => t.type === 'income' && t.date.startsWith(prefix))
-        .reduce((s, t) => s + t.amount, 0);
+        const inc = filteredTransactions
+          .filter((t) => t.type === 'income' && t.date === dStr)
+          .reduce((s, t) => s + Number(t.amount || 0), 0);
+        const exp = filteredTransactions
+          .filter((t) => t.type === 'expense' && t.date === dStr)
+          .reduce((s, t) => s + Number(t.amount || 0), 0);
 
-      const mExpense = transactions
-        .filter((t) => t.type === 'expense' && t.date.startsWith(prefix))
-        .reduce((s, t) => s + t.amount, 0);
+        result.push({
+          value: inc,
+          label,
+          spacing: 2,
+          labelWidth: 26,
+          labelTextStyle: { color: colors.textMuted, fontSize: 9 },
+          frontColor: colors.income,
+        });
+        result.push({
+          value: exp,
+          frontColor: colors.expense,
+        });
+      }
+    } else {
+      // Pembagian per bulan kalender
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'];
+      const count = selectedPeriod === 'month' ? 4 : selectedPeriod === 'quarter' ? 3 : 6;
 
-      // Batang Pemasukan (Hijau)
-      result.push({
-        value: mIncome,
-        label: mLabel,
-        spacing: 2,
-        labelWidth: 32,
-        labelTextStyle: { color: colors.textMuted, fontSize: 9 },
-        frontColor: colors.income,
-      });
+      for (let i = count - 1; i >= 0; i--) {
+        const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        const prefix = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+        const label = months[d.getMonth()];
 
-      // Batang Pengeluaran (Merah)
-      result.push({
-        value: mExpense,
-        frontColor: colors.expense,
-      });
+        const inc = transactions
+          .filter(
+            (t) =>
+              t.status !== 'UNDONE' &&
+              t.type === 'income' &&
+              t.date.startsWith(prefix)
+          )
+          .reduce((s, t) => s + Number(t.amount || 0), 0);
+        const exp = transactions
+          .filter(
+            (t) =>
+              t.status !== 'UNDONE' &&
+              t.type === 'expense' &&
+              t.date.startsWith(prefix)
+          )
+          .reduce((s, t) => s + Number(t.amount || 0), 0);
+
+        result.push({
+          value: inc,
+          label,
+          spacing: 2,
+          labelWidth: 28,
+          labelTextStyle: { color: colors.textMuted, fontSize: 9 },
+          frontColor: colors.income,
+        });
+        result.push({
+          value: exp,
+          frontColor: colors.expense,
+        });
+      }
     }
 
     return result;
-  }, [transactions, selectedYear, selectedMonth]);
-
-  // Savings Rate & Insight
-  const savingsRate = useMemo(() => {
-    if (periodIncome <= 0) return 0;
-    const rate = ((periodIncome - periodExpense) / periodIncome) * 100;
-    return Math.max(0, rate);
-  }, [periodIncome, periodExpense]);
+  }, [filteredTransactions, transactions, selectedPeriod]);
 
   return (
     <View style={styles.container}>
@@ -203,135 +259,58 @@ const AnalyticsScreen: React.FC = () => {
           />
         }
       >
-        {/* ── Period Selector ── */}
-        <View style={styles.periodCard}>
-          <TouchableOpacity
-            style={styles.periodArrow}
-            onPress={handlePrevMonth}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <Ionicons name="chevron-back" size={20} color={colors.primary} />
-          </TouchableOpacity>
-
-          <View style={styles.periodCenter}>
-            <Text style={styles.periodMonth}>
-              {MONTH_NAMES[selectedMonth]} {selectedYear}
-            </Text>
-            <Text style={styles.periodSub}>Laporan Keuangan Bulanan</Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.periodArrow}
-            onPress={handleNextMonth}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <Ionicons name="chevron-forward" size={20} color={colors.primary} />
-          </TouchableOpacity>
+        {/* ── 1. Segmented Filter Periode ── */}
+        <View style={styles.periodPillContainer}>
+          {PERIOD_OPTIONS.map((opt) => {
+            const isActive = selectedPeriod === opt.key;
+            return (
+              <TouchableOpacity
+                key={opt.key}
+                style={[
+                  styles.periodPill,
+                  isActive && styles.periodPillActive,
+                ]}
+                onPress={() => handleSelectPeriod(opt.key)}
+                activeOpacity={0.7}
+              >
+                <Text
+                  style={[
+                    styles.periodPillText,
+                    isActive && styles.periodPillTextActive,
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
-        {/* ── Kartu Insight Otomatis (Savings Rate & Pos Terbesar) ── */}
-        <View style={styles.insightGrid}>
-          <View style={styles.insightCard}>
-            <View style={styles.insightIconBadge}>
-              <Ionicons name="wallet-outline" size={16} color={colors.income} />
-            </View>
-            <Text style={styles.insightLabel}>Savings Rate</Text>
-            <Text
-              style={[
-                styles.insightValue,
-                { color: savingsRate >= 20 ? colors.income : colors.warning },
-              ]}
-            >
-              {savingsRate.toFixed(1)}%
-            </Text>
-            <Text style={styles.insightDesc}>
-              {savingsRate >= 20 ? 'Kondisi Sehat (≥20%)' : 'Perlu Penghematan'}
-            </Text>
-          </View>
+        {/* ── 2. Kartu Ringkasan Analisis (Executive Summary) ── */}
+        <AnalysisSummaryCard summary={summary} />
 
-          <View style={styles.insightCard}>
-            <View
-              style={[
-                styles.insightIconBadge,
-                { backgroundColor: 'rgba(231, 76, 60, 0.15)' },
-              ]}
-            >
-              <Ionicons name="flame-outline" size={16} color={colors.expense} />
-            </View>
-            <Text style={styles.insightLabel}>Pos Terbesar</Text>
-            <Text style={styles.insightValue} numberOfLines={1}>
-              {topCategory ? topCategory.category : '-'}
-            </Text>
-            <Text style={styles.insightDesc}>
-              {topCategory ? formatCompact(topCategory.amount) : 'Rp 0'}
-            </Text>
-          </View>
-        </View>
-
-        {/* ── Donut Chart: Pengeluaran per Kategori ── */}
-        <View style={styles.chartCard}>
-          <Text style={styles.cardTitle}>Distribusi Pengeluaran</Text>
-          <Text style={styles.cardSubTitle}>
-            Total: {formatRupiah(periodExpense)}
-          </Text>
-
-          <View style={styles.donutCenterWrap}>
-            <PieChart
-              data={donutData}
-              donut
-              radius={SCREEN_WIDTH > 380 ? 90 : 75}
-              innerRadius={SCREEN_WIDTH > 380 ? 60 : 50}
-              innerCircleColor={colors.surface}
-              centerLabelComponent={() => (
-                <View style={styles.centerLabelBox}>
-                  <Text style={styles.centerLabelText}>Pengeluaran</Text>
-                  <Text style={styles.centerLabelVal}>
-                    {formatCompact(periodExpense)}
-                  </Text>
-                </View>
-              )}
-            />
-          </View>
-
-          {/* Legend / Breakdown List */}
-          <View style={styles.legendContainer}>
-            {categoryBreakdown.length === 0 ? (
-              <Text style={styles.emptyLegend}>Belum ada pengeluaran di bulan ini.</Text>
-            ) : (
-              categoryBreakdown.map((item) => (
-                <View key={item.category} style={styles.legendRow}>
-                  <View style={[styles.legendDot, { backgroundColor: item.color }]} />
-                  <Text style={styles.legendCatName} numberOfLines={1}>
-                    {item.category}
-                  </Text>
-                  <Text style={styles.legendPct}>{item.percentage.toFixed(1)}%</Text>
-                  <Text style={styles.legendAmt}>{formatRupiah(item.amount)}</Text>
-                </View>
-              ))
-            )}
-          </View>
-        </View>
-
-        {/* ── Bar Chart Arus Kas 6 Bulan Terakhir ── */}
+        {/* ── 3. Visualisasi Tren Pemasukan vs Pengeluaran ── */}
         <View style={styles.chartCard}>
           <View style={styles.chartHeaderRow}>
             <View>
-              <Text style={styles.cardTitle}>Arus Kas 6 Bulan</Text>
-              <Text style={styles.cardSubTitle}>Perbandingan Pemasukan vs Pengeluaran</Text>
+              <Text style={styles.chartTitle}>TREN ARUS KAS</Text>
+              <Text style={styles.chartSubtitle}>
+                Perbandingan Masuk vs Keluar
+              </Text>
             </View>
-            <View style={styles.legendMiniRow}>
-              <View style={[styles.miniDot, { backgroundColor: colors.income }]} />
-              <Text style={styles.miniLegendText}>Masuk</Text>
-              <View style={[styles.miniDot, { backgroundColor: colors.expense }]} />
-              <Text style={styles.miniLegendText}>Keluar</Text>
+            <View style={styles.legendRow}>
+              <View style={[styles.legendDot, { backgroundColor: colors.income }]} />
+              <Text style={styles.legendText}>Masuk</Text>
+              <View style={[styles.legendDot, { backgroundColor: colors.expense }]} />
+              <Text style={styles.legendText}>Keluar</Text>
             </View>
           </View>
 
-          <View style={styles.barChartWrap}>
+          <View style={styles.chartWrapper}>
             <BarChart
               data={cashflowBarData}
               barWidth={10}
-              spacing={14}
+              spacing={12}
               roundedTop
               roundedBottom
               noOfSections={4}
@@ -346,6 +325,145 @@ const AnalyticsScreen: React.FC = () => {
             />
           </View>
         </View>
+
+        {/* ── 4. Breakdown Kategori Pengeluaran (Donut & Proportional Bars) ── */}
+        <View style={styles.chartCard}>
+          <View style={styles.chartHeaderRow}>
+            <View>
+              <Text style={styles.chartTitle}>POS PENGELUARAN</Text>
+              <Text style={styles.chartSubtitle}>
+                Total: {formatRupiah(summary.totalExpense)}
+              </Text>
+            </View>
+          </View>
+
+          {categoryBreakdown.length === 0 ? (
+            <View style={styles.emptyCardBox}>
+              <Ionicons
+                name="pie-chart-outline"
+                size={32}
+                color={colors.textMuted}
+              />
+              <Text style={styles.emptyText}>
+                Tidak ada pengeluaran pada periode ini.
+              </Text>
+            </View>
+          ) : (
+            <>
+              {/* Donut Chart */}
+              <View style={styles.donutContainer}>
+                <PieChart
+                  data={donutData}
+                  donut
+                  radius={SCREEN_WIDTH > 380 ? 80 : 70}
+                  innerRadius={SCREEN_WIDTH > 380 ? 56 : 48}
+                  innerCircleColor={colors.surface}
+                  centerLabelComponent={() => (
+                    <View style={styles.donutCenter}>
+                      <Text style={styles.donutCenterLabel}>Keluar</Text>
+                      <Text style={styles.donutCenterValue}>
+                        {formatCompact(summary.totalExpense)}
+                      </Text>
+                    </View>
+                  )}
+                />
+              </View>
+
+              {/* Proportional Category Rows */}
+              <View style={styles.categoryList}>
+                {categoryBreakdown.map((item) => (
+                  <View key={item.category} style={styles.catRow}>
+                    <View style={styles.catHeader}>
+                      <View style={styles.catNameGroup}>
+                        <View
+                          style={[
+                            styles.catDot,
+                            { backgroundColor: item.color },
+                          ]}
+                        />
+                        <Text style={styles.catName} numberOfLines={1}>
+                          {item.category}
+                        </Text>
+                        <Text style={styles.catCount}>
+                          ({item.count} tx)
+                        </Text>
+                      </View>
+                      <View style={styles.catAmountGroup}>
+                        <Text style={styles.catAmount}>
+                          {formatRupiah(item.amount)}
+                        </Text>
+                        <Text style={styles.catPercent}>
+                          {item.percentage.toFixed(1)}%
+                        </Text>
+                      </View>
+                    </View>
+
+                    {/* Thin Proportional Bar */}
+                    <View style={styles.catBarTrack}>
+                      <View
+                        style={[
+                          styles.catBarFill,
+                          {
+                            width: `${item.percentage}%`,
+                            backgroundColor: item.color,
+                          },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </>
+          )}
+        </View>
+
+        {/* ── 5. Distribusi Arus Dompet ── */}
+        <View style={styles.chartCard}>
+          <Text style={styles.chartTitle}>DISTRIBUSI ARUS DOMPET</Text>
+          <Text style={styles.chartSubtitle}>
+            Aktivitas pemasukan dan pengeluaran per rekening
+          </Text>
+
+          <View style={styles.walletTable}>
+            {(['Cash', 'Bank', 'E-Wallet'] as WalletType[]).map((w) => {
+              const data = walletDistribution[w];
+              return (
+                <View key={w} style={styles.walletRow}>
+                  <View style={styles.walletNameCol}>
+                    <Text style={styles.walletTitle}>{w}</Text>
+                    <Text
+                      style={[
+                        styles.walletNet,
+                        {
+                          color:
+                            data.net >= 0 ? colors.income : colors.expense,
+                        },
+                      ]}
+                    >
+                      {data.net >= 0 ? '+' : ''}
+                      {formatRupiah(data.net)}
+                    </Text>
+                  </View>
+
+                  <View style={styles.walletDetailsCol}>
+                    <Text style={styles.walletDetailText}>
+                      Masuk:{' '}
+                      <Text style={{ color: colors.income }}>
+                        +{formatCompact(data.income)}
+                      </Text>
+                    </Text>
+                    <Text style={styles.walletDetailText}>
+                      Keluar:{' '}
+                      <Text style={{ color: colors.expense }}>
+                        -{formatCompact(data.expense)}
+                      </Text>
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
       </ScrollView>
     </View>
   );
@@ -355,79 +473,35 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   content: { padding: 16, paddingBottom: 36 },
 
-  // Period card
-  periodCard: {
+  // Segmented Pill Filter
+  periodPillContainer: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
     backgroundColor: colors.surface,
-    borderRadius: 16,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    marginBottom: 14,
+    borderRadius: 12,
+    padding: 4,
+    marginBottom: 16,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  periodArrow: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(191, 161, 129, 0.1)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  periodCenter: {
-    alignItems: 'center',
-  },
-  periodMonth: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: colors.text,
-  },
-  periodSub: {
-    fontSize: 11,
-    color: colors.textMuted,
-    marginTop: 2,
-  },
-
-  // Insight Grid
-  insightGrid: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: 14,
-  },
-  insightCard: {
+  periodPill: {
     flex: 1,
-    backgroundColor: colors.surface,
-    borderRadius: 14,
-    padding: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  insightIconBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: 'rgba(46, 204, 113, 0.15)',
-    justifyContent: 'center',
+    paddingVertical: 8,
     alignItems: 'center',
-    marginBottom: 8,
+    borderRadius: 8,
   },
-  insightLabel: {
+  periodPillActive: {
+    backgroundColor: 'rgba(191, 161, 129, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(191, 161, 129, 0.35)',
+  },
+  periodPillText: {
     fontSize: 11,
-    color: colors.textMuted,
-    fontWeight: '500',
-  },
-  insightValue: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: colors.text,
-    fontVariant: ['tabular-nums'],
-    marginVertical: 2,
-  },
-  insightDesc: {
-    fontSize: 10,
+    fontWeight: '600',
     color: colors.textSecondary,
+  },
+  periodPillTextActive: {
+    color: colors.primary,
+    fontWeight: '700',
   },
 
   // Chart Cards
@@ -435,7 +509,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 16,
-    marginBottom: 14,
+    marginBottom: 16,
     borderWidth: 1,
     borderColor: colors.border,
   },
@@ -445,48 +519,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 12,
   },
-  cardTitle: {
-    fontSize: 15,
+  chartTitle: {
+    fontSize: 11,
     fontWeight: '700',
-    color: colors.text,
+    color: colors.textSecondary,
+    letterSpacing: 0.8,
   },
-  cardSubTitle: {
+  chartSubtitle: {
     fontSize: 11,
     color: colors.textMuted,
     marginTop: 2,
-  },
-  donutCenterWrap: {
-    alignItems: 'center',
-    marginVertical: 16,
-  },
-  centerLabelBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  centerLabelText: {
-    fontSize: 10,
-    color: colors.textMuted,
-  },
-  centerLabelVal: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: colors.text,
-    fontVariant: ['tabular-nums'],
-  },
-
-  // Legend
-  legendContainer: {
-    marginTop: 8,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: 10,
-    gap: 8,
-  },
-  emptyLegend: {
-    fontSize: 12,
-    color: colors.textMuted,
-    textAlign: 'center',
-    paddingVertical: 10,
   },
   legendRow: {
     flexDirection: 'row',
@@ -494,52 +536,150 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   legendDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
-  legendCatName: {
-    flex: 1,
-    fontSize: 12,
-    color: colors.text,
-    fontWeight: '500',
+  legendText: {
+    fontSize: 10,
+    color: colors.textMuted,
   },
-  legendPct: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-    width: 44,
-    textAlign: 'right',
-  },
-  legendAmt: {
-    fontSize: 12,
-    color: colors.text,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-    width: 90,
-    textAlign: 'right',
+  chartWrapper: {
+    marginLeft: -10,
+    marginTop: 8,
   },
 
-  // Bar Chart
-  legendMiniRow: {
+  // Donut & Categories
+  donutContainer: {
+    alignItems: 'center',
+    marginVertical: 14,
+  },
+  donutCenter: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  donutCenterLabel: {
+    fontSize: 10,
+    color: colors.textMuted,
+  },
+  donutCenterValue: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  categoryList: {
+    gap: 12,
+    marginTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    paddingTop: 12,
+  },
+  catRow: {
+    gap: 5,
+  },
+  catHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  catNameGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flex: 1,
   },
-  miniDot: {
+  catDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
   },
-  miniLegendText: {
+  catName: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  catCount: {
     fontSize: 10,
     color: colors.textMuted,
-    marginRight: 6,
   },
-  barChartWrap: {
-    marginLeft: -10,
-    marginTop: 10,
+  catAmountGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  catAmount: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  catPercent: {
+    fontSize: 11,
+    color: colors.textMuted,
+    fontWeight: '600',
+    width: 36,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  catBarTrack: {
+    height: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  catBarFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+
+  // Wallet Table
+  walletTable: {
+    marginTop: 12,
+    gap: 10,
+  },
+  walletRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    padding: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  walletNameCol: {
+    gap: 2,
+  },
+  walletTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.text,
+  },
+  walletNet: {
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  walletDetailsCol: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
+  walletDetailText: {
+    fontSize: 10,
+    color: colors.textMuted,
+    fontVariant: ['tabular-nums'],
+  },
+
+  // Empty state
+  emptyCardBox: {
+    alignItems: 'center',
+    paddingVertical: 24,
+    gap: 8,
+  },
+  emptyText: {
+    fontSize: 12,
+    color: colors.textMuted,
   },
 });
 

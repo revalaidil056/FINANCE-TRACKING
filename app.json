@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "Finance Tracker",
-    "slug": "finance-tracker-app",
+    "slug": "finance-tracker",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -25,6 +25,24 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
+    "plugins": [
+      "./plugins/withAndroidScreenshotService",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#BFA181"
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Izinkan aplikasi mengakses foto untuk memindai bukti transaksi.",
+          "savePhotosPermission": "Izinkan aplikasi menyimpan gambar.",
+          "granularPermissions": ["photo"]
+        }
+      ]
+    ],
     "extra": {
       "eas": {
         "projectId": "d5309e1b-716c-4e9f-846c-38509c8ed1a5"

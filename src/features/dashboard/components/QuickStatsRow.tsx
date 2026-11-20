@@ -12,7 +12,8 @@ interface QuickStatsRowProps {
   onPressExpense?: () => void;
   onPressTransfer?: () => void;
   onPressAiPlanner?: () => void;
-  onPressScanScreenshot?: () => void;
+  onPressAutoScan?: () => void;
+  autoScanActive?: boolean;
 }
 
 const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
@@ -23,7 +24,8 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
   onPressExpense,
   onPressTransfer,
   onPressAiPlanner,
-  onPressScanScreenshot,
+  onPressAutoScan,
+  autoScanActive = true,
 }) => {
   const budgetUsed = monthlyBudget > 0 ? monthlyExpense / monthlyBudget : 0;
   const budgetPercent = Math.min(budgetUsed * 100, 100);
@@ -153,27 +155,33 @@ const QuickStatsRow: React.FC<QuickStatsRowProps> = ({
 
         <TouchableOpacity
           style={styles.actionBtn}
-          onPress={onPressScanScreenshot}
+          onPress={onPressAutoScan}
         >
           <View
             style={[
               styles.actionCircle,
               {
-                backgroundColor: 'rgba(191, 161, 129, 0.18)',
+                backgroundColor: autoScanActive
+                  ? 'rgba(46, 204, 113, 0.15)'
+                  : 'rgba(191, 161, 129, 0.18)',
                 borderWidth: 1,
-                borderColor: colors.primary,
+                borderColor: autoScanActive ? colors.income : colors.primary,
               },
             ]}
           >
-            <Ionicons name="scan-outline" size={18} color={colors.primary} />
+            <Ionicons
+              name={autoScanActive ? 'shield-checkmark' : 'shield-outline'}
+              size={18}
+              color={autoScanActive ? colors.income : colors.primary}
+            />
           </View>
           <Text
             style={[
               styles.actionLabel,
-              { color: colors.primary, fontWeight: '700' },
+              { color: autoScanActive ? colors.income : colors.primary, fontWeight: '700' },
             ]}
           >
-            Scan SS
+            {autoScanActive ? 'Auto SS 🟢' : 'Auto SS ⚪'}
           </Text>
         </TouchableOpacity>
       </View>

@@ -1,34 +1,36 @@
 /**
  * Modern Dark Luxury Fintech Color Palette
+ * Editorial, calm, and tactile warm obsidian (Wise/Mercury/Monarch inspired)
  */
 
 export const colors = {
-  // Base theme colors
-  background: '#1C1C1C',
-  surface: '#262626',
-  surfaceElevated: '#303030',
-  border: '#333333',
-  borderLight: '#444444',
+  // Base theme colors - Soft Obsidian
+  background: '#141414',
+  surface: '#222222',
+  surfaceElevated: '#282828',
+  border: 'rgba(255, 255, 255, 0.08)',
+  borderLight: 'rgba(255, 255, 255, 0.14)',
+  hairline: 'rgba(255, 255, 255, 0.08)',
 
-  // Brand accent colors
-  primary: '#BFA181', // Warm Gold
+  // Brand accent colors - Faded Gold & Warm Cream
+  primary: '#BFA181', // Faded Gold
   primaryDark: '#A68A6A',
   primaryLight: '#E8D8C5',
-  secondary: '#D4C5B0', // Warm Sand
+  secondary: '#D4C5B0', // Warm Cream
 
-  // Typography
+  // Typography - High Contrast Editorial
   text: '#F4F4F4',
-  textSecondary: '#A0A0A0',
-  textMuted: '#6E6E6E',
+  textSecondary: '#9CA3AF',
+  textMuted: '#6B7280',
 
-  // Status & Transaction indicators
-  income: '#2ECC71',
-  expense: '#E74C3C',
-  warning: '#F39C12',
-  info: '#3498DB',
+  // Semantic Status - Sage Emerald & Terracotta Coral
+  income: '#52B788', // Sage Emerald (pemasukan / surplus / safe budget)
+  expense: '#E07A5F', // Terracotta Coral (pengeluaran / defisit / over-budget)
+  warning: '#E9C46A', // Muted Amber
+  info: '#4EA8DE', // Subtle Blue
 
-  // Overlays
-  cardBg: '#262626',
+  // Overlays & Card
+  cardBg: '#222222',
   modalOverlay: 'rgba(0, 0, 0, 0.75)',
 } as const;
 

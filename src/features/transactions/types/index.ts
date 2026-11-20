@@ -40,10 +40,15 @@ export interface Transaction {
   note: string;
 
   /**
-   * Asal transaksi: "Manual" atau sumber email notifikasi
-   * (contoh: "Email • BCA", "Email • GoPay", "Email • Mandiri", dll).
+   * Asal transaksi: "Manual" atau sumber scan screenshot
+   * (contoh: "SS • BCA", "SS • GoPay", "SS • Struk", dll).
    */
   source?: string;
+
+  /**
+   * Status transaksi: ACTIVE (aktif) atau UNDONE (dibatalkan melalui 1-Tap Undo).
+   */
+  status?: 'ACTIVE' | 'UNDONE';
 }
 
 /**
@@ -83,7 +88,7 @@ export interface BudgetMap {
 export interface FilterState {
   type: TransactionType | 'all';
   wallet: WalletType | 'all';
-  source: 'all' | 'email' | 'manual';
+  source: 'all' | 'ss' | 'manual';
   searchQuery: string;
 }
 

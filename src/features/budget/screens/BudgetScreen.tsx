@@ -10,6 +10,7 @@ import {
   RefreshControl,
   KeyboardAvoidingView,
   Platform,
+  Alert,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,7 +18,14 @@ import * as Haptics from 'expo-haptics';
 
 import { colors } from '../../../core/theme/colors';
 import { formatRupiah, formatCompact } from '../../../core/utils/formatters';
-import { loadBudget, saveBudget, loadTransactionsCache } from '../../../core/utils/storage';
+import {
+  loadBudget,
+  saveBudget,
+  loadTransactionsCache,
+  clearAllBudgetPlanning,
+  removeCategoryBudget,
+} from '../../../core/utils/storage';
+import { updateBaselineBudget } from '../../../core/utils/budgetRebalancer';
 import { EXPENSE_CATEGORIES, getCategoryConfig } from '../../../core/constants/categories';
 import type { BudgetMap, Transaction } from '../../transactions/types';
 
@@ -60,13 +68,18 @@ const BudgetScreen: React.FC = () => {
     setRefreshing(false);
   };
 
-  // Hitung pengeluaran aktual bulan berjalan per kategori
+  // Hitung pengeluaran aktual bulan berjalan per kategori (abaikan UNDONE)
   const actualSpendingPerCat = useMemo(() => {
     const map: Record<string, number> = {};
     transactions
-      .filter((t) => t.type === 'expense' && t.date.startsWith(currentMonthPrefix))
+      .filter(
+        (t) =>
+          t.status !== 'UNDONE' &&
+          t.type === 'expense' &&
+          t.date.startsWith(currentMonthPrefix)
+      )
       .forEach((t) => {
-        map[t.category] = (map[t.category] || 0) + t.amount;
+        map[t.category] = (map[t.category] || 0) + Number(t.amount || 0);
       });
     return map;
   }, [transactions, currentMonthPrefix]);
@@ -114,7 +127,53 @@ const BudgetScreen: React.FC = () => {
 
     setBudgetMap(updated);
     await saveBudget(updated);
+    await updateBaselineBudget(currentMonthPrefix, updated);
     setModalVisible(false);
+  };
+
+  // Hapus Seluruh Planning Anggaran Aktif
+  const handleClearAllPlanning = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Alert.alert(
+      'Hapus Planning Anggaran?',
+      'Seluruh batas anggaran kategori dan riwayat realokasi bulan ini akan dihapus. Data transaksi dan saldo dompet Anda tidak akan berubah.',
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus Planning',
+          style: 'destructive',
+          onPress: async () => {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            await clearAllBudgetPlanning(currentMonthPrefix);
+            setBudgetMap({});
+          },
+        },
+      ]
+    );
+  };
+
+  // Hapus Satu Pos Anggaran Kategori
+  const handleDeleteCategoryBudget = (categoryName: string) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Alert.alert(
+      `Hapus Anggaran ${categoryName}?`,
+      'Batas anggaran untuk kategori ini akan dihapus.',
+      [
+        { text: 'Batal', style: 'cancel' },
+        {
+          text: 'Hapus',
+          style: 'destructive',
+          onPress: async () => {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+            const updated = await removeCategoryBudget(categoryName, currentMonthPrefix);
+            setBudgetMap(updated);
+            if (modalVisible) {
+              setModalVisible(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   // Helper warna progress bar
@@ -140,7 +199,19 @@ const BudgetScreen: React.FC = () => {
       >
         {/* ── Summary Card ── */}
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryTitle}>ANGGARAN BULAN INI</Text>
+          <View style={styles.summaryHeaderRow}>
+            <Text style={styles.summaryTitle}>ANGGARAN BULAN INI</Text>
+            {totalBudget > 0 && (
+              <TouchableOpacity
+                style={styles.clearAllBtn}
+                onPress={handleClearAllPlanning}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="trash-outline" size={12} color={colors.expense} />
+                <Text style={styles.clearAllBtnText}>Hapus Planning</Text>
+              </TouchableOpacity>
+            )}
+          </View>
           <Text style={styles.summaryAmount}>{formatRupiah(totalBudget)}</Text>
 
           <View style={styles.statsRow}>
@@ -226,14 +297,34 @@ const BudgetScreen: React.FC = () => {
                   </Text>
                 </View>
 
-                <View style={styles.catLimitCol}>
-                  <Text style={styles.catLimitLabel}>Batas:</Text>
-                  <Text style={styles.catLimitVal}>
-                    {budgetLimit > 0 ? formatCompact(budgetLimit) : 'Belum Diatur'}
-                  </Text>
-                </View>
+                <View style={styles.catActionGroup}>
+                  <View style={styles.catLimitCol}>
+                    <Text style={styles.catLimitLabel}>Batas:</Text>
+                    <Text style={styles.catLimitVal}>
+                      {budgetLimit > 0 ? formatCompact(budgetLimit) : 'Belum Diatur'}
+                    </Text>
+                  </View>
 
-                <Ionicons name="create-outline" size={16} color={colors.textMuted} />
+                  {budgetLimit > 0 && (
+                    <TouchableOpacity
+                      style={styles.iconTrashBtn}
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        handleDeleteCategoryBudget(cat.name);
+                      }}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      activeOpacity={0.7}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={15}
+                        color="rgba(224, 122, 95, 0.7)"
+                      />
+                    </TouchableOpacity>
+                  )}
+
+                  <Ionicons name="create-outline" size={16} color={colors.textMuted} />
+                </View>
               </View>
 
               {/* Progress bar */}
@@ -262,6 +353,20 @@ const BudgetScreen: React.FC = () => {
             </TouchableOpacity>
           );
         })}
+
+        {/* ── Tombol Bawah Hapus Seluruh Planning (Muncul jika ada planning) ── */}
+        {totalBudget > 0 && (
+          <View style={styles.bottomClearWrapper}>
+            <TouchableOpacity
+              style={styles.bottomClearBtn}
+              onPress={handleClearAllPlanning}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="trash-outline" size={15} color={colors.expense} />
+              <Text style={styles.bottomClearText}>Hapus Seluruh Planning Anggaran</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </ScrollView>
 
       {/* ── Modal Input Anggaran Kategori ── */}
@@ -316,6 +421,19 @@ const BudgetScreen: React.FC = () => {
                 <Text style={styles.modalSaveText}>Simpan Batas</Text>
               </TouchableOpacity>
             </View>
+
+            {budgetMap[selectedCategory] > 0 && (
+              <TouchableOpacity
+                style={styles.modalDeleteCategoryBtn}
+                onPress={() => handleDeleteCategoryBudget(selectedCategory)}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="trash-outline" size={14} color={colors.expense} />
+                <Text style={styles.modalDeleteCategoryText}>
+                  Hapus Batas Kategori Ini
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -334,6 +452,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(191, 161, 129, 0.25)',
     marginBottom: 14,
+  },
+  summaryHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 2,
+  },
+  clearAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(224, 122, 95, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(224, 122, 95, 0.3)',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+  },
+  clearAllBtnText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.expense,
   },
   summaryTitle: {
     fontSize: 11,
@@ -458,6 +598,14 @@ const styles = StyleSheet.create({
     marginTop: 1,
     fontVariant: ['tabular-nums'],
   },
+  catActionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  iconTrashBtn: {
+    padding: 4,
+  },
   catLimitCol: {
     alignItems: 'flex-end',
     marginRight: 4,
@@ -497,6 +645,27 @@ const styles = StyleSheet.create({
     fontSize: 10,
     color: colors.textMuted,
     fontVariant: ['tabular-nums'],
+  },
+  bottomClearWrapper: {
+    marginTop: 16,
+    alignItems: 'center',
+    paddingBottom: 8,
+  },
+  bottomClearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(224, 122, 95, 0.08)',
+    borderWidth: 1,
+    borderColor: 'rgba(224, 122, 95, 0.3)',
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+  },
+  bottomClearText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.expense,
   },
 
   // Modal
@@ -585,6 +754,21 @@ const styles = StyleSheet.create({
   modalSaveText: {
     color: '#1C1C1C',
     fontWeight: '800',
+  },
+  modalDeleteCategoryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 14,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  modalDeleteCategoryText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.expense,
   },
 });
 

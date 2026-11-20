@@ -4,6 +4,7 @@ import {
   loadTransactionsCache,
   normalizeWallet,
 } from '../../../core/utils/storage';
+import { evaluateIncomeBudgetRecovery } from '../../../core/utils/budgetRebalancer';
 import type {
   Transaction,
   CreateTransactionPayload,
@@ -102,11 +103,22 @@ export const fetchTransactions = async (): Promise<Transaction[]> => {
           amount: Number(item.amount ?? item.Amount ?? 0),
           note: String(item.note ?? item.Note ?? ''),
           source: String(item.source ?? item.Source ?? 'Manual'),
+          status: (item.status === 'UNDONE' || item.Status === 'UNDONE'
+            ? 'UNDONE'
+            : 'ACTIVE') as Transaction['status'],
         };
       });
 
       // Cache ke AsyncStorage
       await saveTransactionsCache(transactions);
+
+      // Evaluasi pemulihan anggaran otomatis jika saldo mencukupi dari pemasukan baru
+      try {
+        await evaluateIncomeBudgetRecovery(transactions);
+      } catch (recoveryErr) {
+        // Abaikan error background recovery agar tidak memblok fetch
+      }
+
       return transactions;
     }
 
@@ -207,3 +219,124 @@ export const deleteTransaction = async (id: string): Promise<ApiResponse> => {
 
   return result;
 };
+
+// ──────────────────────────────────────────
+// PARSE RECEIPT (POST action=parse_receipt)
+// ──────────────────────────────────────────
+
+export interface ParseReceiptResult {
+  status: 'success' | 'error';
+  message?: string;
+  data?: {
+    isValidTransaction: boolean;
+    type?: 'income' | 'expense';
+    amount?: number;
+    wallet?: string;
+    source?: string;
+    category?: string;
+    date?: string;
+    note?: string;
+  };
+}
+
+/**
+ * Mengirim gambar base64 ke Google Apps Script untuk dianalisis
+ * secara multimodal menggunakan Gemini 2.5 Flash Vision.
+ * Timeout 30 detik untuk image processing.
+ */
+export const parseTransactionFromImage = async (
+  imageBase64: string,
+  mimeType: string = 'image/jpeg'
+): Promise<ParseReceiptResult> => {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 30_000);
+
+  try {
+    const response = await fetch(GAS_WEB_APP_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({
+        action: 'parse_receipt',
+        imageBase64,
+        mimeType,
+      }),
+      signal: controller.signal,
+      redirect: 'follow',
+    });
+
+    const text = await response.text();
+    try {
+      return JSON.parse(text) as ParseReceiptResult;
+    } catch {
+      console.error('[API] parse_receipt response bukan JSON:', text.substring(0, 500));
+      return { status: 'error', message: 'Server mengembalikan respons tidak valid.' };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Gagal menghubungi server.';
+    console.error('[API] parseTransactionFromImage error:', message);
+    return { status: 'error', message };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+};
+
+// ──────────────────────────────────────────
+// ATOMIC ADD TRANSACTION (Direct Balance Mutation)
+// ──────────────────────────────────────────
+
+export interface AddTransactionAtomicPayload {
+  tx_id?: string;
+  id?: string;
+  date?: string;
+  type: 'income' | 'expense' | 'transfer';
+  amount: number;
+  wallet: string;
+  targetWallet?: string;
+  category: string;
+  note?: string;
+  source?: string;
+}
+
+export const addTransactionAtomic = async (
+  payload: AddTransactionAtomicPayload
+): Promise<ApiResponse> => {
+  const normalizedWallet = normalizeWallet(payload.wallet);
+  const normalizedTargetWallet = payload.targetWallet
+    ? normalizeWallet(payload.targetWallet)
+    : undefined;
+
+  const result = await safeFetch(GAS_WEB_APP_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({
+      action: 'ADD_TRANSACTION',
+      ...payload,
+      tx_id: payload.tx_id || payload.id,
+      wallet: normalizedWallet,
+      targetWallet: normalizedTargetWallet,
+      source: payload.source || 'AUTO_SCREENSHOT',
+    }),
+  });
+
+  return result;
+};
+
+// ──────────────────────────────────────────
+// ATOMIC UNDO TRANSACTION (1-Tap Quick Undo)
+// ──────────────────────────────────────────
+
+export const undoTransactionAtomic = async (
+  tx_id: string
+): Promise<ApiResponse> => {
+  const result = await safeFetch(GAS_WEB_APP_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({
+      action: 'UNDO_TRANSACTION',
+      tx_id,
+    }),
+  });
+
+  return result;
+};
+

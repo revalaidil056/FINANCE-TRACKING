@@ -14,7 +14,6 @@ import {
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import * as ImagePicker from 'expo-image-picker';
 import {
   createTransaction,
   updateTransaction,
@@ -32,7 +31,6 @@ import {
   INCOME_CATEGORIES,
   EXPENSE_CATEGORIES,
 } from '../../../core/constants/categories';
-import { extractTransactionFromScreenshot } from '../../../utils/receiptParser';
 import CategoryGrid from '../components/CategoryGrid';
 
 export interface AddTransactionScreenProps {
@@ -109,81 +107,8 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [scanning, setScanning] = useState(false);
 
   const categories = type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-
-  // ── Scan Screenshot Transaksi ──
-  const handleScanScreenshot = async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert(
-        'Izin Galeri Diperlukan',
-        'Aktifkan izin akses foto agar aplikasi dapat membaca screenshot transaksi.'
-      );
-      return;
-    }
-
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      quality: 0.8,
-      base64: true,
-    });
-
-    if (result.canceled || !result.assets?.[0]?.base64) {
-      return;
-    }
-
-    setScanning(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-
-    try {
-      const parsed = await extractTransactionFromScreenshot(
-        result.assets[0].base64
-      );
-
-      setType(parsed.type);
-      if (parsed.amount > 0) {
-        setAmount(String(parsed.amount));
-      }
-      setWallet(normalizeWallet(parsed.wallet));
-      setDate(parsed.date);
-      setNote(parsed.note);
-      setSource('Screenshot');
-
-      // Cocokkan kategori otomatis jika ada kata kunci yang sesuai
-      if (parsed.type !== 'transfer' && parsed.categoryHint) {
-        const targetList =
-          parsed.type === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
-        const matchedCat = (targetList as any[]).find((item) => {
-          const name = typeof item === 'string' ? item : item?.name || '';
-          return name.toLowerCase().includes(parsed.categoryHint);
-        });
-        if (matchedCat) {
-          setCategory(
-            typeof matchedCat === 'string' ? matchedCat : matchedCat.name
-          );
-        } else {
-          setCategory('');
-        }
-      } else {
-        setCategory('');
-      }
-
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert(
-        'Screenshot Berhasil Dibaca',
-        'Data transaksi sudah diisi otomatis. Silakan periksa kembali sebelum mencatat.'
-      );
-    } catch (err: any) {
-      Alert.alert(
-        'Gagal Membaca Screenshot',
-        err?.message || 'Pastikan gambar bukti transaksi terlihat jelas.'
-      );
-    } finally {
-      setScanning(false);
-    }
-  };
 
   // ── Submit ──
   const handleSubmit = async () => {
@@ -339,31 +264,6 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
             <Ionicons name="create-outline" size={14} color={colors.primary} />
             <Text style={styles.editBadgeText}>Mode Edit Transaksi</Text>
           </View>
-        )}
-
-        {/* ── Input Otomatis dari Screenshot Transaksi ── */}
-        {!isEditMode && (
-          <TouchableOpacity
-            style={[styles.scanBtn, scanning && styles.submitBtnDisabled]}
-            onPress={handleScanScreenshot}
-            disabled={scanning || loading}
-            activeOpacity={0.8}
-          >
-            {scanning ? (
-              <ActivityIndicator color={colors.primary} size="small" />
-            ) : (
-              <Ionicons
-                name="scan-outline"
-                size={18}
-                color={colors.primary}
-              />
-            )}
-            <Text style={styles.scanBtnText}>
-              {scanning
-                ? 'Membaca Screenshot...'
-                : 'Isi Otomatis dari SS Transaksi'}
-            </Text>
-          </TouchableOpacity>
         )}
 
         {/* ── Type Toggle ── */}
@@ -587,25 +487,6 @@ const AddTransactionScreen: React.FC<AddTransactionScreenProps> = ({
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   container: { padding: 16, paddingBottom: 40 },
-
-  // Scan Screenshot Button
-  scanBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: 'rgba(191, 161, 129, 0.12)',
-    borderWidth: 1,
-    borderColor: colors.primary,
-    borderRadius: 12,
-    paddingVertical: 13,
-    marginBottom: 16,
-  },
-  scanBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.primary,
-  },
 
   // Edit badge
   editBadge: {

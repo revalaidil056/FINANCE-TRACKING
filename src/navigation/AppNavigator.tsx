@@ -29,6 +29,8 @@ export type RootStackParamList = {
     | {
         mode?: 'add' | 'edit';
         transaction?: Transaction;
+        defaultType?: 'income' | 'expense' | 'transfer';
+        autoPickImage?: boolean;
       }
     | undefined;
   AiPlanner:

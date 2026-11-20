@@ -9,16 +9,22 @@ import type { Transaction } from '../types';
 interface TransactionCardProps {
   transaction: Transaction;
   onPress?: (transaction: Transaction) => void;
+  onUndo?: (transaction: Transaction) => void;
 }
 
 const TransactionCard: React.FC<TransactionCardProps> = ({
   transaction,
   onPress,
+  onUndo,
 }) => {
   const isIncome = transaction.type === 'income';
   const isTransfer = transaction.type === 'transfer';
-  const isEmailSource = Boolean(
-    transaction.source && transaction.source.startsWith('Email')
+  const isUndone = transaction.status === 'UNDONE';
+  const isSSSource = Boolean(
+    transaction.source &&
+      (transaction.source.startsWith('SS') ||
+        transaction.source === 'AUTO_SCREENSHOT' ||
+        transaction.source.toLowerCase() === 'screenshot')
   );
 
   const catConfig = getCategoryConfig(
@@ -26,11 +32,13 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
     isTransfer ? undefined : transaction.type
   );
 
-  const amountColor = isIncome
-    ? colors.income
-    : isTransfer
-      ? colors.info
-      : colors.expense;
+  const amountColor = isUndone
+    ? colors.textMuted
+    : isIncome
+      ? colors.income
+      : isTransfer
+        ? colors.info
+        : colors.expense;
 
   const prefix = isIncome ? '+' : isTransfer ? '' : '-';
 
@@ -41,7 +49,7 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
 
   return (
     <TouchableOpacity
-      style={styles.card}
+      style={[styles.card, isUndone && styles.cardUndone]}
       activeOpacity={onPress ? 0.7 : 1}
       onPress={() => onPress?.(transaction)}
       disabled={!onPress}
@@ -53,7 +61,7 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
 
       {/* Info */}
       <View style={styles.info}>
-        <Text style={styles.category} numberOfLines={1}>
+        <Text style={[styles.category, isUndone && styles.categoryUndone]} numberOfLines={1}>
           {transaction.category}
         </Text>
 
@@ -63,23 +71,52 @@ const TransactionCard: React.FC<TransactionCardProps> = ({
           {transaction.note ? ` · ${transaction.note}` : ''}
         </Text>
 
-        {/* Badge Sumber di bawah catatan */}
-        {isEmailSource ? (
-          <View style={styles.emailBadge}>
-            <Ionicons name="mail-outline" size={11} color="#BFA181" />
-            <Text style={styles.emailBadgeText} numberOfLines={1}>
-              {transaction.source}
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.manualBadge}>
-            <Text style={styles.manualBadgeText}>Manual</Text>
-          </View>
-        )}
+        <View style={styles.badgeRow}>
+          {/* Badge Sumber di bawah catatan */}
+          {isSSSource ? (
+            <View style={styles.emailBadge}>
+              <Ionicons name="image-outline" size={11} color="#BFA181" />
+              <Text style={styles.emailBadgeText} numberOfLines={1}>
+                {transaction.source === 'AUTO_SCREENSHOT' ? 'Auto SS' : transaction.source}
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.manualBadge}>
+              <Text style={styles.manualBadgeText}>Manual</Text>
+            </View>
+          )}
+
+          {/* Badge Status jika UNDONE */}
+          {isUndone && (
+            <View style={styles.undoneBadge}>
+              <Ionicons name="arrow-undo" size={10} color={colors.expense} />
+              <Text style={styles.undoneBadgeText}>Dibatalkan</Text>
+            </View>
+          )}
+
+          {/* 1-Tap Undo Button jika transaksi Auto-SS masih aktif */}
+          {isSSSource && !isUndone && onUndo && (
+            <TouchableOpacity
+              style={styles.inlineUndoBtn}
+              onPress={(e) => {
+                e.stopPropagation();
+                onUndo(transaction);
+              }}
+            >
+              <Text style={styles.inlineUndoText}>Undo</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
       {/* Amount */}
-      <Text style={[styles.amount, { color: amountColor }]}>
+      <Text
+        style={[
+          styles.amount,
+          { color: amountColor },
+          isUndone && styles.amountUndone,
+        ]}
+      >
         {prefix}{formatRupiah(transaction.amount)}
       </Text>
     </TouchableOpacity>
@@ -155,6 +192,51 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     marginLeft: 8,
+  },
+  cardUndone: {
+    opacity: 0.6,
+    backgroundColor: '#1E1E1E',
+  },
+  categoryUndone: {
+    color: colors.textMuted,
+  },
+  amountUndone: {
+    textDecorationLine: 'line-through',
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  undoneBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(231, 76, 60, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(231, 76, 60, 0.4)',
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  undoneBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: colors.expense,
+  },
+  inlineUndoBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.primary,
+    backgroundColor: 'rgba(191, 161, 129, 0.12)',
+  },
+  inlineUndoText: {
+    fontSize: 9,
+    fontWeight: '800',
+    color: colors.primary,
   },
 });
 

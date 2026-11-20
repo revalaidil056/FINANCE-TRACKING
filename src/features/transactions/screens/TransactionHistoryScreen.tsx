@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useMemo } from 'react';
+import React, { useCallback, useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   RefreshControl,
   TouchableOpacity,
+  Alert,
 } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -17,6 +18,10 @@ import * as Haptics from 'expo-haptics';
 import { colors } from '../../../core/theme/colors';
 import { getDateGroupLabel } from '../../../core/utils/formatters';
 import { fetchTransactions } from '../api/transactionApi';
+import {
+  subscribeTransactionEvents,
+  executeUndoTransaction,
+} from '../../../core/services/screenshotProcessor';
 import TransactionCard from '../components/TransactionCard';
 import type {
   Transaction,
@@ -53,7 +58,7 @@ const SOURCE_FILTERS: {
   icon?: keyof typeof Ionicons.glyphMap;
 }[] = [
   { key: 'all', label: 'Semua' },
-  { key: 'email', label: 'Dari Email', icon: 'mail-outline' },
+  { key: 'ss', label: 'Scan SS', icon: 'image-outline' },
   { key: 'manual', label: 'Manual' },
 ];
 
@@ -95,6 +100,32 @@ const TransactionHistoryScreen: React.FC = () => {
     setRefreshing(false);
   };
 
+  useEffect(() => {
+    const unsub = subscribeTransactionEvents(() => {
+      loadData();
+    });
+    return unsub;
+  }, [loadData]);
+
+  const handleUndo = (tx: Transaction) => {
+    Alert.alert(
+      'Batalkan Transaksi',
+      `Apakah Anda yakin ingin membatalkan transaksi ${tx.category} senilai Rp ${tx.amount.toLocaleString('id-ID')}? Saldo dompet ${tx.wallet} akan dipulihkan.`,
+      [
+        { text: 'Tidak', style: 'cancel' },
+        {
+          text: 'Ya, Batalkan',
+          style: 'destructive',
+          onPress: async () => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+            await executeUndoTransaction(tx.id);
+            await loadData();
+          },
+        },
+      ]
+    );
+  };
+
   // ── Filtered & grouped data ──
   const sections: TransactionSection[] = useMemo(() => {
     let filtered = [...transactions];
@@ -111,11 +142,19 @@ const TransactionHistoryScreen: React.FC = () => {
       );
     }
 
-    // Filter by source (Email vs Manual)
-    if (filter.source === 'email') {
-      filtered = filtered.filter((t) => t.source && t.source.startsWith('Email'));
+    // Filter by source (Scan SS vs Manual)
+    if (filter.source === 'ss') {
+      filtered = filtered.filter(
+        (t) =>
+          t.source &&
+          (t.source.startsWith('SS') ||
+            t.source === 'AUTO_SCREENSHOT' ||
+            t.source.toLowerCase().includes('screenshot'))
+      );
     } else if (filter.source === 'manual') {
-      filtered = filtered.filter((t) => !t.source || t.source === 'Manual');
+      filtered = filtered.filter(
+        (t) => !t.source || t.source === 'Manual' || t.source === 'manual'
+      );
     }
 
     // Search by category or note
@@ -219,7 +258,7 @@ const TransactionHistoryScreen: React.FC = () => {
         })}
       </View>
 
-      {/* ── Source Filter Chips (Semua, Dari Email, Manual) ── */}
+      {/* ── Source Filter Chips (Semua, Scan SS, Manual) ── */}
       <View style={styles.chipRow}>
         {SOURCE_FILTERS.map((s) => {
           const active = filter.source === s.key;
@@ -272,6 +311,7 @@ const TransactionHistoryScreen: React.FC = () => {
                 transaction: tx,
               })
             }
+            onUndo={handleUndo}
           />
         )}
         ListEmptyComponent={
